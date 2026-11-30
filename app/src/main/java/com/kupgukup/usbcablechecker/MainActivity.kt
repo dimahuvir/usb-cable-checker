@@ -34,6 +34,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var voltageValue: TextView
     private lateinit var currentValue: TextView
     private lateinit var powerValue: TextView
+    private lateinit var chargerPowerValue: TextView
+    private lateinit var timeValue: TextView
     private lateinit var dataValue: TextView
     private lateinit var cableValue: TextView
     private lateinit var deviceValue: TextView
@@ -41,6 +43,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var detailsButton: Button
     private var reportText = ""
     private var detailsExpanded = false
+    private var usbStateInitialized = false
+    private var usbConnected = false
+    private var usbConfigured = false
+    private var mtp = false
+    private var ptp = false
+    private var rndis = false
+    private var midi = false
+    private var accessory = false
     private val refreshHandler = Handler(Looper.getMainLooper())
     private val refreshLoop = object : Runnable {
         override fun run() {
@@ -51,6 +61,11 @@ class MainActivity : AppCompatActivity() {
 
     private val usbReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == USB_STATE_ACTION) {
+                updateUsbState(intent)
+            } else if (intent.action == Intent.ACTION_POWER_DISCONNECTED || intent.action == UsbManager.ACTION_USB_DEVICE_DETACHED) {
+                clearUsbState()
+            }
             refresh()
         }
     }
@@ -131,8 +146,16 @@ class MainActivity : AppCompatActivity() {
         powerValue = powerMetric.second
         row2.addView(currentMetric.first, weightParams(top = 10))
         row2.addView(powerMetric.first, weightParams(start = 8, top = 10))
+        val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val chargerMetric = metricBox("Блок питания (оценка)", "—")
+        val timeMetric = metricBox("До 100% (оценка)", "—")
+        chargerPowerValue = chargerMetric.second
+        timeValue = timeMetric.second
+        row3.addView(chargerMetric.first, weightParams(top = 10))
+        row3.addView(timeMetric.first, weightParams(start = 8, top = 10))
         grid.addView(row1)
         grid.addView(row2)
+        grid.addView(row3)
         chargeCard.addView(grid)
         fastValue = TextView(this).apply {
             setTextColor(COLOR_TEXT)
@@ -235,18 +258,19 @@ class MainActivity : AppCompatActivity() {
             else -> "Не подключено"
         }
         val devices = usb.deviceList.values.toList()
-        val usbState = registerReceiver(null, IntentFilter(USB_STATE_ACTION))
-        val usbConnected = usbState?.getBooleanExtra("connected", false) == true
-        val usbConfigured = usbState?.getBooleanExtra("configured", false) == true
-        val mtp = usbState?.getBooleanExtra("mtp", false) == true
-        val ptp = usbState?.getBooleanExtra("ptp", false) == true
-        val rndis = usbState?.getBooleanExtra("rndis", false) == true
-        val midi = usbState?.getBooleanExtra("midi", false) == true
-        val accessory = usbState?.getBooleanExtra("accessory", false) == true
+        if (!usbStateInitialized) {
+            registerReceiver(null, IntentFilter(USB_STATE_ACTION))?.let { updateUsbState(it) }
+        }
+        val maxCurrentUa = battery?.getIntExtra(BatteryManager.EXTRA_MAX_CHARGING_CURRENT, -1) ?: -1
+        val maxVoltageUv = battery?.getIntExtra(BatteryManager.EXTRA_MAX_CHARGING_VOLTAGE, -1) ?: -1
+        val chargerWatts = if (maxCurrentUa > 0 && maxVoltageUv > 0) maxCurrentUa / 1_000_000.0 * maxVoltageUv / 1_000_000.0 else null
+        val level = battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = battery?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+        val chargeCounterUah = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) bm.getLongProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER) else Long.MIN_VALUE
         val assessment = assessCharging(charging, watts)
         val measuredPower = watts?.let { "≈ %.1f Вт".format(Locale.US, it) } ?: "Нет данных"
         val currentDisplay = currentMa?.let { "≈ ${roundToTen(it)} мА" } ?: "Нет данных"
-        val dataConfirmed = devices.isNotEmpty() || usbConfigured || mtp || ptp || rndis || midi || accessory
+        val dataConfirmed = devices.isNotEmpty() || (usbConnected && (usbConfigured || mtp || ptp || rndis || midi || accessory))
         val dataMode = when {
             mtp -> "MTP — передача файлов"
             ptp -> "PTP — передача фото"
@@ -274,6 +298,8 @@ class MainActivity : AppCompatActivity() {
         voltageValue.text = if (voltageMv > 0) "%.2f В".format(Locale.US, voltageMv / 1000.0) else "Нет данных"
         currentValue.text = currentDisplay
         powerValue.text = measuredPower
+        chargerPowerValue.text = chargerWatts?.let { "≈ %.1f Вт".format(Locale.US, it) } ?: "Не сообщает"
+        timeValue.text = estimateTimeToFull(charging, level, scale, chargeCounterUah, currentUa)
         dataValue.text = if (dataConfirmed) "✓  Устройство данных найдено" else "—  Передача не подтверждена"
         dataValue.setTextColor(if (dataConfirmed) COLOR_GREEN_TEXT else COLOR_TEXT)
         cableValue.text = "$cableText\nРежим: $dataMode"
@@ -284,7 +310,38 @@ class MainActivity : AppCompatActivity() {
             "USB-устройств: ${devices.size}  •  ${devices.joinToString { it.productName ?: "USB-устройство" }}"
         }
         detailsView.text = "Android сообщает режим USB только после выбора функции в системном уведомлении. Сам кабель обычно не передаёт приложению название, скорость или максимальный ток — поэтому два разных кабеля могут дать одинаковые цифры. Реальная проверка кабеля: сравнить режим данных и стабильность зарядки.\n\nОбновлено: ${SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())}"
-        reportText = buildReport(source, voltageMv, currentDisplay, measuredPower, assessment.first, dataConfirmed, dataMode, cableText, devices.size)
+        reportText = buildReport(source, voltageMv, currentDisplay, measuredPower, chargerWatts, timeValue.text.toString(), assessment.first, dataConfirmed, dataMode, cableText, devices.size)
+    }
+
+    private fun updateUsbState(intent: Intent) {
+        usbStateInitialized = true
+        usbConnected = intent.getBooleanExtra("connected", false)
+        usbConfigured = intent.getBooleanExtra("configured", false)
+        mtp = intent.getBooleanExtra("mtp", false)
+        ptp = intent.getBooleanExtra("ptp", false)
+        rndis = intent.getBooleanExtra("rndis", false)
+        midi = intent.getBooleanExtra("midi", false)
+        accessory = intent.getBooleanExtra("accessory", false)
+    }
+
+    private fun clearUsbState() {
+        usbStateInitialized = true
+        usbConnected = false
+        usbConfigured = false
+        mtp = false
+        ptp = false
+        rndis = false
+        midi = false
+        accessory = false
+    }
+
+    private fun estimateTimeToFull(charging: Boolean, level: Int, scale: Int, chargeCounterUah: Long, currentUa: Int): String {
+        if (level >= scale && scale > 0) return "Уже 100%"
+        if (!charging || level < 0 || scale <= 0 || chargeCounterUah <= 0L || currentUa == Int.MIN_VALUE || currentUa == 0) return "Нет данных"
+        val remainingUah = chargeCounterUah * (scale - level) / scale
+        val minutes = (remainingUah.toDouble() / abs(currentUa.toLong()) * 60.0).toLong()
+        if (minutes <= 0L || minutes > 24L * 60L) return "Нет данных"
+        return if (minutes < 60L) "≈ $minutes мин" else "≈ ${minutes / 60} ч ${minutes % 60} мин"
     }
 
     private fun assessCharging(charging: Boolean, watts: Double?): Pair<String, Int> = when {
@@ -295,8 +352,8 @@ class MainActivity : AppCompatActivity() {
         else -> "обычная / ограниченная" to 0xFFFFC46B.toInt()
     }
 
-    private fun buildReport(source: String, voltageMv: Int, current: String, power: String, fast: String, data: Boolean, mode: String, cable: String, count: Int): String =
-        "USB Cable Checker\nИсточник: $source\nНапряжение батареи: ${if (voltageMv > 0) "%.2f В".format(Locale.US, voltageMv / 1000.0) else "нет данных"}\nТок: $current\nМощность: $power\nБыстрая зарядка: $fast\n$cable\nРежим данных: $mode\nПередача данных: ${if (data) "обнаружена" else "не подтверждена"}\nUSB-устройств: $count"
+    private fun buildReport(source: String, voltageMv: Int, current: String, power: String, chargerWatts: Double?, time: String, fast: String, data: Boolean, mode: String, cable: String, count: Int): String =
+        "USB Cable Checker\nИсточник: $source\nНапряжение батареи: ${if (voltageMv > 0) "%.2f В".format(Locale.US, voltageMv / 1000.0) else "нет данных"}\nТок: $current\nМощность батареи: $power\nБлок питания (оценка): ${chargerWatts?.let { "%.1f Вт".format(Locale.US, it) } ?: "не сообщает"}\nДо 100%: $time\nБыстрая зарядка: $fast\n$cable\nРежим данных: $mode\nПередача данных: ${if (data) "обнаружена" else "не подтверждена"}\nUSB-устройств: $count"
 
     private fun openUsbSettings() {
         runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) }
