@@ -8,6 +8,8 @@ import android.hardware.usb.UsbManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -33,11 +35,19 @@ class MainActivity : AppCompatActivity() {
     private lateinit var currentValue: TextView
     private lateinit var powerValue: TextView
     private lateinit var dataValue: TextView
+    private lateinit var cableValue: TextView
     private lateinit var deviceValue: TextView
     private lateinit var detailsView: TextView
     private lateinit var detailsButton: Button
     private var reportText = ""
     private var detailsExpanded = false
+    private val refreshHandler = Handler(Looper.getMainLooper())
+    private val refreshLoop = object : Runnable {
+        override fun run() {
+            refresh()
+            refreshHandler.postDelayed(this, 2000)
+        }
+    }
 
     private val usbReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -54,11 +64,14 @@ class MainActivity : AppCompatActivity() {
             addAction(Intent.ACTION_BATTERY_CHANGED)
             addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
             addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+            addAction(USB_STATE_ACTION)
         })
         refresh()
+        refreshHandler.postDelayed(refreshLoop, 2000)
     }
 
     override fun onDestroy() {
+        refreshHandler.removeCallbacks(refreshLoop)
         unregisterReceiver(usbReceiver)
         super.onDestroy()
     }
@@ -137,12 +150,18 @@ class MainActivity : AppCompatActivity() {
             textSize = 17f
             setTypeface(typeface, Typeface.BOLD)
         }
+        cableValue = TextView(this).apply {
+            setTextColor(COLOR_TEXT)
+            textSize = 15f
+            setPadding(0, dp(8), 0, 0)
+        }
         deviceValue = TextView(this).apply {
             setTextColor(COLOR_MUTED)
             textSize = 14f
             setPadding(0, dp(5), 0, dp(10))
         }
         dataCard.addView(dataValue)
+        dataCard.addView(cableValue)
         dataCard.addView(deviceValue)
         val usbSettings = Button(this).apply {
             text = "Открыть USB-настройки"
@@ -216,10 +235,35 @@ class MainActivity : AppCompatActivity() {
             else -> "Не подключено"
         }
         val devices = usb.deviceList.values.toList()
+        val usbState = registerReceiver(null, IntentFilter(USB_STATE_ACTION))
+        val usbConnected = usbState?.getBooleanExtra("connected", false) == true
+        val usbConfigured = usbState?.getBooleanExtra("configured", false) == true
+        val mtp = usbState?.getBooleanExtra("mtp", false) == true
+        val ptp = usbState?.getBooleanExtra("ptp", false) == true
+        val rndis = usbState?.getBooleanExtra("rndis", false) == true
+        val midi = usbState?.getBooleanExtra("midi", false) == true
+        val accessory = usbState?.getBooleanExtra("accessory", false) == true
         val assessment = assessCharging(charging, watts)
         val measuredPower = watts?.let { "≈ %.1f Вт".format(Locale.US, it) } ?: "Нет данных"
         val currentDisplay = currentMa?.let { "≈ ${roundToTen(it)} мА" } ?: "Нет данных"
-        val dataConfirmed = devices.isNotEmpty()
+        val dataConfirmed = devices.isNotEmpty() || usbConfigured || mtp || ptp || rndis || midi || accessory
+        val dataMode = when {
+            mtp -> "MTP — передача файлов"
+            ptp -> "PTP — передача фото"
+            rndis -> "RNDIS — USB-интернет"
+            midi -> "MIDI — музыкальное устройство"
+            accessory -> "USB accessory"
+            usbConfigured -> "USB подключён и настроен"
+            devices.isNotEmpty() -> "USB host — устройство найдено"
+            usbConnected -> "USB подключён, режим данных не выбран"
+            else -> "Режим данных не обнаружен"
+        }
+        val cableText = when {
+            !charging && !usbConnected && devices.isEmpty() -> "Кабель: не подключён"
+            dataConfirmed -> "Кабель: линии данных работают"
+            charging -> "Кабель: зарядка есть, линии данных не подтверждены"
+            else -> "Кабель: подключён, проверка данных недоступна"
+        }
 
         statusView.text = if (charging) "●  Идёт зарядка" else "○  Зарядка не идёт"
         statusView.setTextColor(if (charging) COLOR_GREEN_TEXT else 0xFFFFC46B.toInt())
@@ -232,13 +276,15 @@ class MainActivity : AppCompatActivity() {
         powerValue.text = measuredPower
         dataValue.text = if (dataConfirmed) "✓  Устройство данных найдено" else "—  Передача не подтверждена"
         dataValue.setTextColor(if (dataConfirmed) COLOR_GREEN_TEXT else COLOR_TEXT)
+        cableValue.text = "$cableText\nРежим: $dataMode"
+        cableValue.setTextColor(if (dataConfirmed) COLOR_GREEN_TEXT else COLOR_TEXT)
         deviceValue.text = if (devices.isEmpty()) {
-            "USB-устройств: 0  •  выберите режим «Передача файлов» в уведомлении Android"
+            "USB-устройств: 0  •  если нужен обмен файлами, выберите «Передача файлов» в USB-уведомлении"
         } else {
             "USB-устройств: ${devices.size}  •  ${devices.joinToString { it.productName ?: "USB-устройство" }}"
         }
-        detailsView.text = "Показания Android не равны тесту кабеля. Приложение не видит маркировку USB-C и не может гарантировать максимальный ток или USB Power Delivery. Мощность и статус быстрой зарядки — оценка по доступным показаниям телефона. Для компьютера/ТВ включите передачу файлов в системном USB-уведомлении.\n\nОбновлено: ${SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())}"
-        reportText = buildReport(source, voltageMv, currentDisplay, measuredPower, assessment.first, dataConfirmed, devices.size)
+        detailsView.text = "Android сообщает режим USB только после выбора функции в системном уведомлении. Сам кабель обычно не передаёт приложению название, скорость или максимальный ток — поэтому два разных кабеля могут дать одинаковые цифры. Реальная проверка кабеля: сравнить режим данных и стабильность зарядки.\n\nОбновлено: ${SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())}"
+        reportText = buildReport(source, voltageMv, currentDisplay, measuredPower, assessment.first, dataConfirmed, dataMode, cableText, devices.size)
     }
 
     private fun assessCharging(charging: Boolean, watts: Double?): Pair<String, Int> = when {
@@ -249,8 +295,8 @@ class MainActivity : AppCompatActivity() {
         else -> "обычная / ограниченная" to 0xFFFFC46B.toInt()
     }
 
-    private fun buildReport(source: String, voltageMv: Int, current: String, power: String, fast: String, data: Boolean, count: Int): String =
-        "USB Cable Checker\nИсточник: $source\nНапряжение батареи: ${if (voltageMv > 0) "%.2f В".format(Locale.US, voltageMv / 1000.0) else "нет данных"}\nТок: $current\nМощность: $power\nБыстрая зарядка: $fast\nПередача данных: ${if (data) "обнаружена" else "не подтверждена"}\nUSB-устройств: $count"
+    private fun buildReport(source: String, voltageMv: Int, current: String, power: String, fast: String, data: Boolean, mode: String, cable: String, count: Int): String =
+        "USB Cable Checker\nИсточник: $source\nНапряжение батареи: ${if (voltageMv > 0) "%.2f В".format(Locale.US, voltageMv / 1000.0) else "нет данных"}\nТок: $current\nМощность: $power\nБыстрая зарядка: $fast\n$cable\nРежим данных: $mode\nПередача данных: ${if (data) "обнаружена" else "не подтверждена"}\nUSB-устройств: $count"
 
     private fun openUsbSettings() {
         runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) }
@@ -309,6 +355,7 @@ class MainActivity : AppCompatActivity() {
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     companion object {
+        private const val USB_STATE_ACTION = "android.hardware.usb.action.USB_STATE"
         private const val COLOR_BACKGROUND = 0xFF0F1318.toInt()
         private const val COLOR_CARD = 0xFF182027.toInt()
         private const val COLOR_GREEN_DARK = 0xFF123F35.toInt()
