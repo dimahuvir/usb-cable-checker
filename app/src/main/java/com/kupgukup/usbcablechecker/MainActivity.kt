@@ -8,6 +8,9 @@ import android.hardware.usb.UsbManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
@@ -19,10 +22,23 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
-    private lateinit var reportView: TextView
     private lateinit var statusView: TextView
+    private lateinit var statusHintView: TextView
+    private lateinit var fastValue: TextView
+    private lateinit var sourceValue: TextView
+    private lateinit var voltageValue: TextView
+    private lateinit var currentValue: TextView
+    private lateinit var powerValue: TextView
+    private lateinit var dataValue: TextView
+    private lateinit var deviceValue: TextView
+    private lateinit var detailsView: TextView
+    private lateinit var detailsButton: Button
+    private var reportText = ""
+    private var detailsExpanded = false
+
     private val usbReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             refresh()
@@ -50,52 +66,132 @@ class MainActivity : AppCompatActivity() {
     private fun buildUi(): View {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(18), dp(20), dp(18))
-            setBackgroundColor(0xFF101418.toInt())
+            setPadding(dp(18), dp(16), dp(18), dp(14))
+            setBackgroundColor(COLOR_BACKGROUND)
         }
-        val title = TextView(this).apply {
+        val scroll = ScrollView(this).apply { isFillViewport = true }
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        scroll.addView(content)
+
+        content.addView(TextView(this).apply {
             text = "USB Cable Checker"
-            setTextColor(0xFFF3F7F7.toInt())
-            textSize = 28f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-        }
-        val subtitle = TextView(this).apply {
-            text = "Диагностика зарядки и USB-передачи"
-            setTextColor(0xFF9BB2B0.toInt())
+            setTextColor(COLOR_TEXT)
+            textSize = 29f
+            setTypeface(typeface, Typeface.BOLD)
+        })
+        content.addView(TextView(this).apply {
+            text = "Проверка зарядки и USB-подключения"
+            setTextColor(COLOR_MUTED)
             textSize = 15f
-            setPadding(0, dp(4), 0, dp(18))
-        }
+            setPadding(0, dp(3), 0, dp(16))
+        })
+
+        val statusCard = card(COLOR_GREEN_DARK)
         statusView = TextView(this).apply {
-            setTextColor(0xFF8DE1C7.toInt())
+            setTextColor(COLOR_GREEN_TEXT)
+            textSize = 20f
+            setTypeface(typeface, Typeface.BOLD)
+        }
+        statusHintView = TextView(this).apply {
+            setTextColor(0xFFB8D8CF.toInt())
+            textSize = 13f
+            setPadding(0, dp(4), 0, 0)
+        }
+        statusCard.addView(statusView)
+        statusCard.addView(statusHintView)
+        content.addView(statusCard, marginParams(bottom = 12))
+
+        val chargeCard = card(COLOR_CARD)
+        chargeCard.addView(sectionTitle("⚡  ЗАРЯДКА"))
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val sourceMetric = metricBox("Источник", "—")
+        val voltageMetric = metricBox("Напряжение батареи", "—")
+        sourceValue = sourceMetric.second
+        voltageValue = voltageMetric.second
+        row1.addView(sourceMetric.first, weightParams())
+        row1.addView(voltageMetric.first, weightParams(start = 8))
+        val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val currentMetric = metricBox("Ток зарядки", "—")
+        val powerMetric = metricBox("Мощность", "—")
+        currentValue = currentMetric.second
+        powerValue = powerMetric.second
+        row2.addView(currentMetric.first, weightParams(top = 10))
+        row2.addView(powerMetric.first, weightParams(start = 8, top = 10))
+        grid.addView(row1)
+        grid.addView(row2)
+        chargeCard.addView(grid)
+        fastValue = TextView(this).apply {
+            setTextColor(COLOR_TEXT)
+            textSize = 16f
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(0, dp(14), 0, 0)
+        }
+        chargeCard.addView(fastValue)
+        content.addView(chargeCard, marginParams(bottom = 12))
+
+        val dataCard = card(COLOR_CARD)
+        dataCard.addView(sectionTitle("▣  КАБЕЛЬ И ДАННЫЕ"))
+        dataValue = TextView(this).apply {
+            setTextColor(COLOR_TEXT)
             textSize = 17f
-            setPadding(dp(14), dp(14), dp(14), dp(14))
-            setBackgroundColor(0xFF173B35.toInt())
+            setTypeface(typeface, Typeface.BOLD)
         }
-        reportView = TextView(this).apply {
-            setTextColor(0xFFD7E1E0.toInt())
-            textSize = 15f
-            setLineSpacing(0f, 1.15f)
-            setPadding(dp(2), dp(18), dp(2), dp(18))
+        deviceValue = TextView(this).apply {
+            setTextColor(COLOR_MUTED)
+            textSize = 14f
+            setPadding(0, dp(5), 0, dp(10))
         }
-        val refresh = Button(this).apply {
-            text = "Обновить"
-            setOnClickListener { refresh() }
+        dataCard.addView(dataValue)
+        dataCard.addView(deviceValue)
+        val usbSettings = Button(this).apply {
+            text = "Открыть USB-настройки"
+            isAllCaps = false
+            setOnClickListener { openUsbSettings() }
         }
-        val share = Button(this).apply {
-            text = "Поделиться отчётом"
-            setOnClickListener { shareReport() }
+        dataCard.addView(usbSettings, LinearLayout.LayoutParams(-1, dp(42)))
+        content.addView(dataCard, marginParams(bottom = 12))
+
+        detailsButton = Button(this).apply {
+            text = "⌄  Подробности и ограничения"
+            isAllCaps = false
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            setTextColor(COLOR_MUTED)
+            setBackgroundColor(0x00000000)
+            setOnClickListener {
+                detailsExpanded = !detailsExpanded
+                detailsView.visibility = if (detailsExpanded) View.VISIBLE else View.GONE
+                text = if (detailsExpanded) "⌃  Скрыть подробности" else "⌄  Подробности и ограничения"
+            }
         }
-        val buttons = LinearLayout(this).apply {
+        content.addView(detailsButton, LinearLayout.LayoutParams(-1, dp(46)))
+        detailsView = TextView(this).apply {
+            setTextColor(COLOR_MUTED)
+            textSize = 13f
+            setLineSpacing(0f, 1.12f)
+            visibility = View.GONE
+            setPadding(dp(12), 0, dp(12), dp(12))
+        }
+        content.addView(detailsView)
+
+        val actions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_HORIZONTAL
-            addView(refresh, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(6) })
-            addView(share, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(6) })
         }
-        root.addView(title)
-        root.addView(subtitle)
-        root.addView(statusView)
-        root.addView(ScrollView(this).apply { addView(reportView) }, LinearLayout.LayoutParams(-1, 0, 1f))
-        root.addView(buttons)
+        val refreshButton = Button(this).apply {
+            text = "↻  Обновить"
+            isAllCaps = false
+            setOnClickListener { refresh() }
+        }
+        val shareButton = Button(this).apply {
+            text = "↗  Поделиться"
+            isAllCaps = false
+            setOnClickListener { shareReport() }
+        }
+        actions.addView(refreshButton, weightParams())
+        actions.addView(shareButton, weightParams(start = 8))
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(actions, LinearLayout.LayoutParams(-1, dp(48)))
         return root
     }
 
@@ -106,63 +202,118 @@ class MainActivity : AppCompatActivity() {
         val voltageMv = battery?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1) ?: -1
         val currentUa = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
-        } else -1
-        val currentMa = if (currentUa != Int.MIN_VALUE && currentUa != 0) abs(currentUa) / 1000.0 else null
+        } else Int.MIN_VALUE
+        val currentMa = if (currentUa != Int.MIN_VALUE && currentUa != 0) abs(currentUa) / 1000 else null
         val watts = if (voltageMv > 0 && currentMa != null) voltageMv / 1000.0 * currentMa / 1000.0 else null
         val plugged = battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
         val charging = battery?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) in listOf(
             BatteryManager.BATTERY_STATUS_CHARGING, BatteryManager.BATTERY_STATUS_FULL
         )
-        val powerSource = when (plugged) {
+        val source = when (plugged) {
             BatteryManager.BATTERY_PLUGGED_USB -> "USB"
-            BatteryManager.BATTERY_PLUGGED_AC -> "сетевой адаптер"
-            BatteryManager.BATTERY_PLUGGED_WIRELESS -> "беспроводная зарядка"
-            else -> "не подключено"
+            BatteryManager.BATTERY_PLUGGED_AC -> "Адаптер"
+            BatteryManager.BATTERY_PLUGGED_WIRELESS -> "Беспроводная"
+            else -> "Не подключено"
         }
         val devices = usb.deviceList.values.toList()
-        val portLines = usbPortReport()
-        val dataAvailable = devices.isNotEmpty()
-        val fastEstimate = when {
-            watts == null -> "не удалось оценить"
-            watts >= 10.0 -> "вероятно быстрая (оценка по мощности)"
-            watts >= 5.0 -> "повышенная мощность, протокол не подтверждён"
-            else -> "обычная или ограниченная"
+        val assessment = assessCharging(charging, watts)
+        val measuredPower = watts?.let { "≈ %.1f Вт".format(Locale.US, it) } ?: "Нет данных"
+        val currentDisplay = currentMa?.let { "≈ ${roundToTen(it)} мА" } ?: "Нет данных"
+        val dataConfirmed = devices.isNotEmpty()
+
+        statusView.text = if (charging) "●  Идёт зарядка" else "○  Зарядка не идёт"
+        statusView.setTextColor(if (charging) COLOR_GREEN_TEXT else 0xFFFFC46B.toInt())
+        statusHintView.text = if (charging) "Источник: $source  •  обновлено сейчас" else "Подключите кабель и обновите проверку"
+        fastValue.text = "Быстрая зарядка   ${assessment.first}"
+        fastValue.setTextColor(assessment.second)
+        sourceValue.text = source
+        voltageValue.text = if (voltageMv > 0) "%.2f В".format(Locale.US, voltageMv / 1000.0) else "Нет данных"
+        currentValue.text = currentDisplay
+        powerValue.text = measuredPower
+        dataValue.text = if (dataConfirmed) "✓  Устройство данных найдено" else "—  Передача не подтверждена"
+        dataValue.setTextColor(if (dataConfirmed) COLOR_GREEN_TEXT else COLOR_TEXT)
+        deviceValue.text = if (devices.isEmpty()) {
+            "USB-устройств: 0  •  выберите режим «Передача файлов» в уведомлении Android"
+        } else {
+            "USB-устройств: ${devices.size}  •  ${devices.joinToString { it.productName ?: "USB-устройство" }}"
         }
-        statusView.text = if (charging) "● Идёт зарядка" else "● Зарядка не подтверждена"
-        reportView.text = buildString {
-            appendLine("ПИТАНИЕ")
-            appendLine("Источник: $powerSource")
-            appendLine("Напряжение батареи: ${if (voltageMv > 0) "%.2f В".format(Locale.US, voltageMv / 1000.0) else "нет данных"}")
-            appendLine("Ток: ${currentMa?.let { "%.0f мА".format(Locale.US, it) } ?: "нет данных"}")
-            appendLine("Мощность: ${watts?.let { "%.1f Вт".format(Locale.US, it) } ?: "нет данных"}")
-            appendLine("Быстрая зарядка: $fastEstimate")
-            appendLine()
-            appendLine("ПЕРЕДАЧА ДАННЫХ")
-            appendLine(if (dataAvailable) "USB data: обнаружен доступный признак данных" else "USB data: устройство или роль данных не обнаружены")
-            if (devices.isNotEmpty()) {
-                appendLine("Устройства USB:")
-                devices.forEach { appendLine("• ${it.manufacturerName ?: "USB"} ${it.productName ?: "устройство"}") }
-            }
-            portLines.forEach { appendLine(it) }
-            appendLine()
-            appendLine("Важно: приложение измеряет то, что сообщает Android. Оно не может достоверно определить максимальный ток кабеля, сертификацию USB-C или гарантированный режим USB Power Delivery. Для передачи файлов также нужно выбрать USB-режим на телефоне и поддержку MTP/USB host на компьютере или ТВ.")
-            appendLine()
-            append("Обновлено: ${SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())}")
-        }
+        detailsView.text = "Показания Android не равны тесту кабеля. Приложение не видит маркировку USB-C и не может гарантировать максимальный ток или USB Power Delivery. Мощность и статус быстрой зарядки — оценка по доступным показаниям телефона. Для компьютера/ТВ включите передачу файлов в системном USB-уведомлении.\n\nОбновлено: ${SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())}"
+        reportText = buildReport(source, voltageMv, currentDisplay, measuredPower, assessment.first, dataConfirmed, devices.size)
     }
 
-    private fun usbPortReport(): List<String> {
-        return listOf("Роль USB-C порта: Android не предоставляет единый публичный API для подтверждения data role на всех телефонах")
+    private fun assessCharging(charging: Boolean, watts: Double?): Pair<String, Int> = when {
+        !charging -> "не работает" to 0xFFFFC46B.toInt()
+        watts == null -> "данных недостаточно" to COLOR_MUTED
+        watts >= 10.0 -> "вероятно быстрая" to COLOR_GREEN_TEXT
+        watts >= 5.0 -> "повышенная мощность" to 0xFFFFC46B.toInt()
+        else -> "обычная / ограниченная" to 0xFFFFC46B.toInt()
+    }
+
+    private fun buildReport(source: String, voltageMv: Int, current: String, power: String, fast: String, data: Boolean, count: Int): String =
+        "USB Cable Checker\nИсточник: $source\nНапряжение батареи: ${if (voltageMv > 0) "%.2f В".format(Locale.US, voltageMv / 1000.0) else "нет данных"}\nТок: $current\nМощность: $power\nБыстрая зарядка: $fast\nПередача данных: ${if (data) "обнаружена" else "не подтверждена"}\nUSB-устройств: $count"
+
+    private fun openUsbSettings() {
+        runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) }
     }
 
     private fun shareReport() {
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_SUBJECT, "USB Cable Checker — отчёт")
-            putExtra(Intent.EXTRA_TEXT, reportView.text.toString())
+            putExtra(Intent.EXTRA_TEXT, reportText)
         }
-        startActivity(Intent.createChooser(intent, "Отправить отчёт"))
+        startActivity(Intent.createChooser(intent, "Поделиться отчётом"))
     }
 
+    private fun card(color: Int) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(16), dp(14), dp(16), dp(14))
+        background = GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = dp(14).toFloat()
+        }
+    }
+
+    private fun sectionTitle(text: String) = TextView(this).apply {
+        this.text = text
+        setTextColor(COLOR_MUTED)
+        textSize = 13f
+        setTypeface(typeface, Typeface.BOLD)
+        setPadding(0, 0, 0, dp(10))
+    }
+
+    private fun metricBox(label: String, initial: String): Pair<LinearLayout, TextView> {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(TextView(this).apply {
+            text = label
+            setTextColor(COLOR_MUTED)
+            textSize = 12f
+        })
+        val value = TextView(this).apply {
+            text = initial
+            setTextColor(COLOR_TEXT)
+            textSize = 16f
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(0, dp(3), 0, 0)
+        }
+        box.addView(value)
+        return box to value
+    }
+
+    private fun marginParams(bottom: Int = 0) = LinearLayout.LayoutParams(-1, -2).apply { this.bottomMargin = dp(bottom) }
+    private fun weightParams(start: Int = 0, top: Int = 0) = LinearLayout.LayoutParams(0, -2, 1f).apply {
+        marginStart = dp(start)
+        topMargin = dp(top)
+    }
+    private fun roundToTen(value: Int): Int = ((value / 10.0).roundToInt() * 10).coerceAtLeast(0)
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    companion object {
+        private const val COLOR_BACKGROUND = 0xFF0F1318.toInt()
+        private const val COLOR_CARD = 0xFF182027.toInt()
+        private const val COLOR_GREEN_DARK = 0xFF123F35.toInt()
+        private const val COLOR_GREEN_TEXT = 0xFF8DE1C7.toInt()
+        private const val COLOR_TEXT = 0xFFF0F5F4.toInt()
+        private const val COLOR_MUTED = 0xFF9BB2B0.toInt()
+    }
 }
