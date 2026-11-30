@@ -4,6 +4,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.hardware.usb.UsbPort
+import android.hardware.usb.UsbPortStatus
 import android.hardware.usb.UsbManager
 import android.os.BatteryManager
 import android.os.Build
@@ -55,24 +57,24 @@ class MainActivity : AppCompatActivity() {
         }
         val title = TextView(this).apply {
             text = "USB Cable Checker"
-            textColor = 0xFFF3F7F7.toInt()
+            setTextColor(0xFFF3F7F7.toInt())
             textSize = 28f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
         }
         val subtitle = TextView(this).apply {
             text = "Диагностика зарядки и USB-передачи"
-            textColor = 0xFF9BB2B0.toInt()
+            setTextColor(0xFF9BB2B0.toInt())
             textSize = 15f
             setPadding(0, dp(4), 0, dp(18))
         }
         statusView = TextView(this).apply {
-            textColor = 0xFF8DE1C7.toInt()
+            setTextColor(0xFF8DE1C7.toInt())
             textSize = 17f
             setPadding(dp(14), dp(14), dp(14), dp(14))
             setBackgroundColor(0xFF173B35.toInt())
         }
         reportView = TextView(this).apply {
-            textColor = 0xFFD7E1E0.toInt()
+            setTextColor(0xFFD7E1E0.toInt())
             textSize = 15f
             setLineSpacing(0f, 1.15f)
             setPadding(dp(2), dp(18), dp(2), dp(18))
@@ -154,19 +156,19 @@ class MainActivity : AppCompatActivity() {
     private fun usbPortReport(usb: UsbManager): List<String> {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return listOf("Порт USB: детализация роли доступна с Android 10+")
         return runCatching {
-            usb.ports.map { port ->
-                val status = usb.getPortStatus(port)
-                val power = when (status.currentPowerRole) {
+            usb.getPorts().map { port: UsbPort ->
+                val status: UsbPortStatus = usb.getPortStatus(port)
+                val power = when (status.getCurrentPowerRole()) {
                     1 -> "source"
                     2 -> "sink"
                     else -> "unknown"
                 }
-                val data = when (status.currentDataRole) {
+                val data = when (status.getCurrentDataRole()) {
                     1 -> "host"
                     2 -> "device"
                     else -> "unknown"
                 }
-                "Порт ${port.id}: power role=$power, data role=$data"
+                "Порт ${port.getId()}: power role=$power, data role=$data"
             }.ifEmpty { listOf("USB-C порт: Android не вернул сведения о роли") }
         }.getOrElse { listOf("USB-порт: сведения недоступны на этом устройстве") }
     }
