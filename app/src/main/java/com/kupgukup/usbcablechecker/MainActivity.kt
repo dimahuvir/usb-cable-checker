@@ -261,8 +261,8 @@ class MainActivity : AppCompatActivity() {
         if (!usbStateInitialized) {
             registerReceiver(null, IntentFilter(USB_STATE_ACTION))?.let { updateUsbState(it) }
         }
-        val maxCurrentUa = battery?.getIntExtra(BatteryManager.EXTRA_MAX_CHARGING_CURRENT, -1) ?: -1
-        val maxVoltageUv = battery?.getIntExtra(BatteryManager.EXTRA_MAX_CHARGING_VOLTAGE, -1) ?: -1
+        val maxCurrentUa = battery?.getIntExtra(EXTRA_MAX_CHARGING_CURRENT, -1) ?: -1
+        val maxVoltageUv = battery?.getIntExtra(EXTRA_MAX_CHARGING_VOLTAGE, -1) ?: -1
         val chargerWatts = if (maxCurrentUa > 0 && maxVoltageUv > 0) maxCurrentUa / 1_000_000.0 * maxVoltageUv / 1_000_000.0 else null
         val level = battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val scale = battery?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
@@ -413,6 +413,8 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val USB_STATE_ACTION = "android.hardware.usb.action.USB_STATE"
+        private const val EXTRA_MAX_CHARGING_CURRENT = "max_charging_current"
+        private const val EXTRA_MAX_CHARGING_VOLTAGE = "max_charging_voltage"
         private const val COLOR_BACKGROUND = 0xFF0F1318.toInt()
         private const val COLOR_CARD = 0xFF182027.toInt()
         private const val COLOR_GREEN_DARK = 0xFF123F35.toInt()
