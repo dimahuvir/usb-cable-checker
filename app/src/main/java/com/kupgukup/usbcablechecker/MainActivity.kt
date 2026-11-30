@@ -4,8 +4,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.hardware.usb.UsbPort
-import android.hardware.usb.UsbPortStatus
 import android.hardware.usb.UsbManager
 import android.os.BatteryManager
 import android.os.Build
@@ -122,8 +120,8 @@ class MainActivity : AppCompatActivity() {
             else -> "не подключено"
         }
         val devices = usb.deviceList.values.toList()
-        val portLines = usbPortReport(usb)
-        val dataAvailable = devices.isNotEmpty() || portLines.any { it.contains("data role", true) && !it.contains("unknown", true) }
+        val portLines = usbPortReport()
+        val dataAvailable = devices.isNotEmpty()
         val fastEstimate = when {
             watts == null -> "не удалось оценить"
             watts >= 10.0 -> "вероятно быстрая (оценка по мощности)"
@@ -153,24 +151,8 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun usbPortReport(usb: UsbManager): List<String> {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return listOf("Порт USB: детализация роли доступна с Android 10+")
-        return runCatching {
-            usb.getPorts().map { port: UsbPort ->
-                val status: UsbPortStatus = usb.getPortStatus(port)
-                val power = when (status.getCurrentPowerRole()) {
-                    1 -> "source"
-                    2 -> "sink"
-                    else -> "unknown"
-                }
-                val data = when (status.getCurrentDataRole()) {
-                    1 -> "host"
-                    2 -> "device"
-                    else -> "unknown"
-                }
-                "Порт ${port.getId()}: power role=$power, data role=$data"
-            }.ifEmpty { listOf("USB-C порт: Android не вернул сведения о роли") }
-        }.getOrElse { listOf("USB-порт: сведения недоступны на этом устройстве") }
+    private fun usbPortReport(): List<String> {
+        return listOf("Роль USB-C порта: Android не предоставляет единый публичный API для подтверждения data role на всех телефонах")
     }
 
     private fun shareReport() {
