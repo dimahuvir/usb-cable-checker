@@ -181,6 +181,12 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(14), 0, 0)
         }
         chargeCard.addView(fastValue)
+        val batterySettings = Button(this).apply {
+            text = "Настройки лимита зарядки"
+            isAllCaps = false
+            setOnClickListener { openBatterySettings() }
+        }
+        chargeCard.addView(batterySettings, LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(10) })
         content.addView(chargeCard, marginParams(bottom = 12))
 
         val dataCard = card(COLOR_CARD)
@@ -392,6 +398,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun openUsbSettings() {
         runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) }
+    }
+
+    private fun openBatterySettings() {
+        val batteryIntent = Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS)
+        runCatching { startActivity(batteryIntent) }
+            .onFailure { openUsbSettings() }
     }
 
     private fun setDataLedState(active: Boolean) {
