@@ -36,7 +36,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var voltageValue: TextView
     private lateinit var currentValue: TextView
     private lateinit var powerValue: TextView
-    private lateinit var chargerPowerValue: TextView
+    private lateinit var batteryLevelValue: TextView
     private lateinit var timeValue: TextView
     private lateinit var dataValue: TextView
     private lateinit var cableValue: TextView
@@ -164,11 +164,11 @@ class MainActivity : AppCompatActivity() {
         row2.addView(currentMetric.first, weightParams(top = 10))
         row2.addView(powerMetric.first, weightParams(start = 8, top = 10))
         val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val chargerMetric = metricBox("Лимит входа телефона", "—")
+        val batteryLevelMetric = metricBox("Уровень батареи", "—")
         val timeMetric = metricBox("До 100% (оценка)", "—")
-        chargerPowerValue = chargerMetric.second
+        batteryLevelValue = batteryLevelMetric.second
         timeValue = timeMetric.second
-        row3.addView(chargerMetric.first, weightParams(top = 10))
+        row3.addView(batteryLevelMetric.first, weightParams(top = 10))
         row3.addView(timeMetric.first, weightParams(start = 8, top = 10))
         grid.addView(row1)
         grid.addView(row2)
@@ -288,9 +288,6 @@ class MainActivity : AppCompatActivity() {
         if (!usbStateInitialized) {
             registerReceiver(null, IntentFilter(USB_STATE_ACTION))?.let { updateUsbState(it) }
         }
-        val maxCurrentUa = battery?.getIntExtra(EXTRA_MAX_CHARGING_CURRENT, -1) ?: -1
-        val maxVoltageUv = battery?.getIntExtra(EXTRA_MAX_CHARGING_VOLTAGE, -1) ?: -1
-        val chargerWatts = if (charging && maxCurrentUa > 0 && maxVoltageUv > 0) maxCurrentUa / 1_000_000.0 * maxVoltageUv / 1_000_000.0 else null
         val level = battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val scale = battery?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
         val chargeCounterUah = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) bm.getLongProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER) else Long.MIN_VALUE
@@ -335,7 +332,7 @@ class MainActivity : AppCompatActivity() {
         voltageValue.text = if (voltageMv > 0) "%.2f В".format(Locale.US, voltageMv / 1000.0) else "Нет данных"
         currentValue.text = if (charging) currentDisplay else "Нет зарядки"
         powerValue.text = if (charging) measuredPower else "Нет зарядки"
-        chargerPowerValue.text = chargerWatts?.let { "≈ %.1f Вт".format(Locale.US, it) } ?: "Не сообщает"
+        batteryLevelValue.text = if (level >= 0) "$level%" else "Нет данных"
         timeValue.text = estimateTimeToFull(charging, level, scale, chargeCounterUah, currentUa)
         dataValue.text = if (dataConfirmed) "✓  Устройство данных найдено" else "—  Передача не подтверждена"
         dataValue.setTextColor(if (dataConfirmed) COLOR_GREEN_TEXT else COLOR_TEXT)
@@ -347,8 +344,8 @@ class MainActivity : AppCompatActivity() {
         } else {
             "USB-устройств: ${devices.size}  •  ${devices.joinToString { it.productName ?: "USB-устройство" }}"
         }
-        detailsView.text = "Без активной зарядки ток, мощность и время до 100% намеренно скрыты: BatteryManager иногда оставляет последнее значение после отключения. «Лимит входа телефона» — это не паспортная мощность блока и не доказательство, что адаптер 67 Вт; Android обычно не сообщает маркировку адаптера.\n\nAndroid сообщает режим USB только после выбора функции в системном уведомлении. Сам кабель обычно не передаёт приложению название, скорость или максимальный ток — поэтому два разных кабеля могут дать одинаковые цифры.\n\nОбновлено: ${SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())}"
-        reportText = buildReport(source, voltageMv, currentDisplay, measuredPower, chargerWatts, timeValue.text.toString(), assessment.first, dataConfirmed, dataMode, cableText, devices.size)
+        detailsView.text = "Без активной зарядки ток, мощность и время до 100% намеренно скрыты: BatteryManager иногда оставляет последнее значение после отключения. Паспортную мощность блока Android обычно не сообщает, поэтому приложение её не выдумывает.\n\nAndroid сообщает режим USB только после выбора функции в системном уведомлении. Сам кабель обычно не передаёт приложению название, скорость или максимальный ток — поэтому два разных кабеля могут дать одинаковые цифры.\n\nОбновлено: ${SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())}"
+        reportText = buildReport(source, voltageMv, currentDisplay, measuredPower, timeValue.text.toString(), assessment.first, dataConfirmed, dataMode, cableText, devices.size)
     }
 
     private fun updateUsbState(intent: Intent) {
@@ -390,8 +387,8 @@ class MainActivity : AppCompatActivity() {
         else -> "обычная / ограниченная" to 0xFFFFC46B.toInt()
     }
 
-    private fun buildReport(source: String, voltageMv: Int, current: String, power: String, chargerWatts: Double?, time: String, fast: String, data: Boolean, mode: String, cable: String, count: Int): String =
-        "USB Cable Checker\nИсточник: $source\nНапряжение батареи: ${if (voltageMv > 0) "%.2f В".format(Locale.US, voltageMv / 1000.0) else "нет данных"}\nТок: $current\nМощность батареи: $power\nЛимит входа телефона (не паспорт блока): ${chargerWatts?.let { "%.1f Вт".format(Locale.US, it) } ?: "не сообщает"}\nДо 100%: $time\nБыстрая зарядка: $fast\n$cable\nРежим данных: $mode\nПередача данных: ${if (data) "обнаружена" else "не подтверждена"}\nUSB-устройств: $count"
+    private fun buildReport(source: String, voltageMv: Int, current: String, power: String, time: String, fast: String, data: Boolean, mode: String, cable: String, count: Int): String =
+        "USB Cable Checker\nИсточник: $source\nНапряжение батареи: ${if (voltageMv > 0) "%.2f В".format(Locale.US, voltageMv / 1000.0) else "нет данных"}\nТок: $current\nМощность батареи: $power\nДо 100%: $time\nБыстрая зарядка: $fast\n$cable\nРежим данных: $mode\nПередача данных: ${if (data) "обнаружена" else "не подтверждена"}\nUSB-устройств: $count"
 
     private fun openUsbSettings() {
         runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) }
@@ -515,8 +512,6 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private const val REQUEST_OPEN_USB_FILES = 2401
         private const val USB_STATE_ACTION = "android.hardware.usb.action.USB_STATE"
-        private const val EXTRA_MAX_CHARGING_CURRENT = "max_charging_current"
-        private const val EXTRA_MAX_CHARGING_VOLTAGE = "max_charging_voltage"
         private const val COLOR_BACKGROUND = 0xFF0F1318.toInt()
         private const val COLOR_CARD = 0xFF182027.toInt()
         private const val COLOR_DATA_CARD_ACTIVE = 0xFF142A3D.toInt()
