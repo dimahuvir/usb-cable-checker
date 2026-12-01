@@ -39,6 +39,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var dataValue: TextView
     private lateinit var cableValue: TextView
     private lateinit var deviceValue: TextView
+    private lateinit var dataCardView: LinearLayout
     private lateinit var detailsView: TextView
     private lateinit var detailsButton: Button
     private var reportText = ""
@@ -170,6 +171,7 @@ class MainActivity : AppCompatActivity() {
         content.addView(chargeCard, marginParams(bottom = 12))
 
         val dataCard = card(COLOR_CARD)
+        dataCardView = dataCard
         dataCard.addView(sectionTitle("▣  КАБЕЛЬ И ДАННЫЕ"))
         dataValue = TextView(this).apply {
             setTextColor(COLOR_TEXT)
@@ -321,6 +323,7 @@ class MainActivity : AppCompatActivity() {
         dataValue.setTextColor(if (dataConfirmed) COLOR_GREEN_TEXT else COLOR_TEXT)
         cableValue.text = "$cableText\nРежим: $dataMode"
         cableValue.setTextColor(if (dataConfirmed) COLOR_GREEN_TEXT else COLOR_TEXT)
+        setDataLedState(dataConfirmed)
         deviceValue.text = if (devices.isEmpty()) {
             "USB-устройств: 0  •  если нужен обмен файлами, выберите «Передача файлов» в USB-уведомлении"
         } else {
@@ -374,6 +377,20 @@ class MainActivity : AppCompatActivity() {
 
     private fun openUsbSettings() {
         runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) }
+    }
+
+    private fun setDataLedState(active: Boolean) {
+        val background = GradientDrawable().apply {
+            setColor(if (active) COLOR_DATA_CARD_ACTIVE else COLOR_CARD)
+            cornerRadius = dp(14).toFloat()
+            if (active) setStroke(dp(2), COLOR_LED_BLUE) else setStroke(0, COLOR_CARD)
+        }
+        dataCardView.background = background
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            dataCardView.outlineSpotShadowColor = if (active) COLOR_LED_BLUE else COLOR_CARD
+            dataCardView.outlineAmbientShadowColor = if (active) COLOR_LED_BLUE else COLOR_CARD
+        }
+        dataCardView.elevation = if (active) dp(10).toFloat() else 0f
     }
 
     private fun openLaptopFiles() {
@@ -458,6 +475,8 @@ class MainActivity : AppCompatActivity() {
         private const val EXTRA_MAX_CHARGING_VOLTAGE = "max_charging_voltage"
         private const val COLOR_BACKGROUND = 0xFF0F1318.toInt()
         private const val COLOR_CARD = 0xFF182027.toInt()
+        private const val COLOR_DATA_CARD_ACTIVE = 0xFF142A3D.toInt()
+        private const val COLOR_LED_BLUE = 0xFF35AFFF.toInt()
         private const val COLOR_GREEN_DARK = 0xFF123F35.toInt()
         private const val COLOR_GREEN_TEXT = 0xFF8DE1C7.toInt()
         private const val COLOR_TEXT = 0xFFF0F5F4.toInt()
