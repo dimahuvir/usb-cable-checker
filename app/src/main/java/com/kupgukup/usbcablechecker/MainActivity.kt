@@ -195,6 +195,12 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { openUsbSettings() }
         }
         dataCard.addView(usbSettings, LinearLayout.LayoutParams(-1, dp(42)))
+        val laptopFiles = Button(this).apply {
+            text = "Открыть файлы ноутбука"
+            isAllCaps = false
+            setOnClickListener { openLaptopFiles() }
+        }
+        dataCard.addView(laptopFiles, LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(8) })
         content.addView(dataCard, marginParams(bottom = 12))
 
         detailsButton = Button(this).apply {
@@ -370,6 +376,19 @@ class MainActivity : AppCompatActivity() {
         runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) }
     }
 
+    private fun openLaptopFiles() {
+        // Android cannot launch Windows/Linux Explorer remotely. This opens the
+        // system document picker; OEM file managers may expose an attached MTP/USB root here.
+        val picker = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+            putExtra("android.content.extra.SHOW_ADVANCED", true)
+        }
+        runCatching { startActivityForResult(picker, REQUEST_OPEN_USB_FILES) }
+            .onFailure { openUsbSettings() }
+    }
+
     private fun shareReport() {
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
@@ -433,6 +452,7 @@ class MainActivity : AppCompatActivity() {
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     companion object {
+        private const val REQUEST_OPEN_USB_FILES = 2401
         private const val USB_STATE_ACTION = "android.hardware.usb.action.USB_STATE"
         private const val EXTRA_MAX_CHARGING_CURRENT = "max_charging_current"
         private const val EXTRA_MAX_CHARGING_VOLTAGE = "max_charging_voltage"
