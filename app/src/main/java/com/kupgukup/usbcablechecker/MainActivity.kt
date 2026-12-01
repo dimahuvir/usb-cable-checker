@@ -40,6 +40,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var cableValue: TextView
     private lateinit var deviceValue: TextView
     private lateinit var dataCardView: LinearLayout
+    private lateinit var chargeCardView: LinearLayout
     private lateinit var detailsView: TextView
     private lateinit var detailsButton: Button
     private var reportText = ""
@@ -131,6 +132,7 @@ class MainActivity : AppCompatActivity() {
         content.addView(statusCard, marginParams(bottom = 12))
 
         val chargeCard = card(COLOR_CARD)
+        chargeCardView = chargeCard
         chargeCard.addView(sectionTitle("⚡  ЗАРЯДКА"))
         val grid = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -310,6 +312,7 @@ class MainActivity : AppCompatActivity() {
 
         statusView.text = if (charging) "●  Идёт зарядка" else "○  Зарядка не идёт"
         statusView.setTextColor(if (charging) COLOR_GREEN_TEXT else 0xFFFFC46B.toInt())
+        setChargeLedState(charging)
         statusHintView.text = if (charging) "Источник: $source  •  обновлено сейчас" else "Подключите кабель и обновите проверку"
         fastValue.text = "Быстрая зарядка   ${assessment.first}"
         fastValue.setTextColor(assessment.second)
@@ -391,6 +394,20 @@ class MainActivity : AppCompatActivity() {
             dataCardView.outlineAmbientShadowColor = if (active) COLOR_LED_BLUE else COLOR_CARD
         }
         dataCardView.elevation = if (active) dp(10).toFloat() else 0f
+    }
+
+    private fun setChargeLedState(active: Boolean) {
+        val background = GradientDrawable().apply {
+            setColor(if (active) COLOR_CHARGE_CARD_ACTIVE else COLOR_CARD)
+            cornerRadius = dp(14).toFloat()
+            if (active) setStroke(dp(2), COLOR_LED_BLUE) else setStroke(0, COLOR_CARD)
+        }
+        chargeCardView.background = background
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            chargeCardView.outlineSpotShadowColor = if (active) COLOR_LED_BLUE else COLOR_CARD
+            chargeCardView.outlineAmbientShadowColor = if (active) COLOR_LED_BLUE else COLOR_CARD
+        }
+        chargeCardView.elevation = if (active) dp(10).toFloat() else 0f
     }
 
     private fun openLaptopFiles() {
@@ -476,6 +493,7 @@ class MainActivity : AppCompatActivity() {
         private const val COLOR_BACKGROUND = 0xFF0F1318.toInt()
         private const val COLOR_CARD = 0xFF182027.toInt()
         private const val COLOR_DATA_CARD_ACTIVE = 0xFF142A3D.toInt()
+        private const val COLOR_CHARGE_CARD_ACTIVE = 0xFF142A3D.toInt()
         private const val COLOR_LED_BLUE = 0xFF35AFFF.toInt()
         private const val COLOR_GREEN_DARK = 0xFF123F35.toInt()
         private const val COLOR_GREEN_TEXT = 0xFF8DE1C7.toInt()
