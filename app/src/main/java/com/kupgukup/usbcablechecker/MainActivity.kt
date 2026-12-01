@@ -131,7 +131,10 @@ class MainActivity : AppCompatActivity() {
 
         val chargeCard = card(COLOR_CARD)
         chargeCard.addView(sectionTitle("⚡  ЗАРЯДКА"))
-        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val grid = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            showDividers = LinearLayout.SHOW_DIVIDER_NONE
+        }
         val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val sourceMetric = metricBox("Источник", "—")
         val voltageMetric = metricBox("Напряжение батареи", "—")
@@ -270,15 +273,20 @@ class MainActivity : AppCompatActivity() {
         val assessment = assessCharging(charging, watts)
         val measuredPower = watts?.let { "≈ %.1f Вт".format(Locale.US, it) } ?: "Нет данных"
         val currentDisplay = currentMa?.let { "≈ ${roundToTen(it)} мА" } ?: "Нет данных"
-        val dataConfirmed = devices.isNotEmpty() || (usbConnected && (usbConfigured || mtp || ptp || rndis || midi || accessory))
+        val sessionMtp = usbConnected && mtp
+        val sessionPtp = usbConnected && ptp
+        val sessionRndis = usbConnected && rndis
+        val sessionMidi = usbConnected && midi
+        val sessionAccessory = usbConnected && accessory
+        val dataConfirmed = devices.isNotEmpty() || (usbConnected && (usbConfigured || sessionMtp || sessionPtp || sessionRndis || sessionMidi || sessionAccessory))
         val dataMode = when {
-            mtp -> "MTP — передача файлов"
-            ptp -> "PTP — передача фото"
-            rndis -> "RNDIS — USB-интернет"
-            midi -> "MIDI — музыкальное устройство"
-            accessory -> "USB accessory"
-            usbConfigured -> "USB подключён и настроен"
-            devices.isNotEmpty() -> "USB host — устройство найдено"
+            sessionMtp -> "MTP — передача файлов"
+            sessionPtp -> "PTP — передача фото"
+            sessionRndis -> "RNDIS — USB-интернет"
+            sessionMidi -> "MIDI — музыкальное устройство"
+            sessionAccessory -> "USB accessory"
+            usbConnected && usbConfigured -> "USB подключён и настроен"
+            usbConnected && devices.isNotEmpty() -> "USB host — устройство найдено"
             usbConnected -> "USB подключён, режим данных не выбран"
             else -> "Режим данных не обнаружен"
         }
@@ -386,7 +394,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun metricBox(label: String, initial: String): Pair<LinearLayout, TextView> {
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(64)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = GradientDrawable().apply {
+                setColor(0xFF202B33.toInt())
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), 0xFF2D3B44.toInt())
+            }
+        }
         box.addView(TextView(this).apply {
             text = label
             setTextColor(COLOR_MUTED)
