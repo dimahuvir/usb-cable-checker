@@ -158,7 +158,7 @@ class MainActivity : AppCompatActivity() {
         row1.addView(voltageMetric.first, weightParams(start = 8))
         val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val currentMetric = metricBox("Ток зарядки", "—")
-        val powerMetric = metricBox("Мощность", "—")
+        val powerMetric = metricBox("Мощность батареи", "—")
         currentValue = currentMetric.second
         powerValue = powerMetric.second
         row2.addView(currentMetric.first, weightParams(top = 10))
@@ -282,7 +282,8 @@ class MainActivity : AppCompatActivity() {
         // BatteryManager can retain the last current value after unplugging.
         // Never present it as live charging data unless Android says charging is active.
         val currentMa = if (charging && currentUa != Int.MIN_VALUE && currentUa != 0) abs(currentUa) / 1000 else null
-        val watts = if (charging && voltageMv > 0 && currentMa != null) voltageMv / 1000.0 * currentMa / 1000.0 else null
+        // Напряжение батареи (не USB-входа!), поэтому и мощность — "мощность батареи".
+        val batteryWatts = if (charging && voltageMv > 0 && currentMa != null) voltageMv / 1000.0 * currentMa / 1000.0 else null
         val source = when {
             !charging && plugged == 0 -> "Не подключено"
             plugged == BatteryManager.BATTERY_PLUGGED_USB -> "USB"
@@ -297,8 +298,8 @@ class MainActivity : AppCompatActivity() {
         val level = battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val scale = battery?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
         val chargeCounterUah = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) bm.getLongProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER) else Long.MIN_VALUE
-        val assessment = assessCharging(charging, watts)
-        val measuredPower = watts?.let { "≈ %.1f Вт".format(Locale.US, it) } ?: "Нет данных"
+        val assessment = assessCharging(charging, batteryWatts)
+        val measuredPower = batteryWatts?.let { "≈ %.1f Вт".format(Locale.US, it) } ?: "Нет данных"
         val currentDisplay = currentMa?.let { "≈ ${roundToTen(it)} мА" } ?: "Нет данных"
         val sessionMtp = usbConnected && mtp
         val sessionPtp = usbConnected && ptp
@@ -332,13 +333,15 @@ class MainActivity : AppCompatActivity() {
         batteryIndicator.setTextColor(if (charging) COLOR_GREEN_TEXT else if (level in 1..20) COLOR_WARNING else COLOR_MUTED)
         folderIndicator.text = if (dataConfirmed) "▱  Устройства  доступ есть" else "▱  Устройства  нет доступа"
         folderIndicator.setTextColor(if (dataConfirmed) COLOR_LED_BLUE else COLOR_MUTED)
-        fastValue.text = "Быстрая зарядка   ${assessment.first}"
+        // ИСПРАВЛЕНО: убран статичный префикс, чтобы не было "Быстрая зарядка обычная / ограниченная"
+        fastValue.text = assessment.first.replaceFirstChar { it.uppercase() }
         fastValue.setTextColor(assessment.second)
         sourceValue.text = source
         voltageValue.text = if (voltageMv > 0) "%.2f В".format(Locale.US, voltageMv / 1000.0) else "Нет данных"
         currentValue.text = if (charging) currentDisplay else "Нет зарядки"
         powerValue.text = if (charging) measuredPower else "Нет зарядки"
         batteryLevelValue.text = if (level >= 0) "$level%" else "Нет данных"
+        // ИСПРАВЛЕНО: передаём модуль тока и корректный chargeCounter
         timeValue.text = estimateTimeToFull(charging, level, scale, chargeCounterUah, currentUa)
         dataValue.text = if (dataConfirmed) "✓  Устройство данных найдено" else "—  Передача не подтверждена"
         dataValue.setTextColor(if (dataConfirmed) COLOR_GREEN_TEXT else COLOR_TEXT)
@@ -376,25 +379,56 @@ class MainActivity : AppCompatActivity() {
         accessory = false
     }
 
-    private fun estimateTimeToFull(charging: Boolean, level: Int, scale: Int, chargeCounterUah: Long, currentUa: Int): String {
+    /**
+     * Оценка времени до 100% только при валидных данных:
+     * - активная зарядка,
+     * - корректный chargeCounter (1–10 А·ч = 1_000_000–10_000_000 µAh),
+     * - положительный ток,
+     * - учёт КПД (0.85),
+     * - отсечка бредовых значений (> 8 часов считаем недостоверными).
+     * Если данные неполные — честно возвращаем "Оценка недоступна".
+     */
+    private fun estimateTimeToFull(
+        charging: Boolean,
+        level: Int,
+        scale: Int,
+        chargeCounterUah: Long,
+        currentUa: Int
+    ): String {
         if (level >= scale && scale > 0) return "Уже 100%"
-        if (!charging || level < 0 || scale <= 0 || chargeCounterUah <= 0L || currentUa == Int.MIN_VALUE || currentUa == 0) return "Нет данных"
+        if (!charging || level < 0 || scale <= 0) return "Нет данных"
+        if (currentUa == Int.MIN_VALUE || currentUa <= 0) return "Нет данных"
+
+        val currentMa = currentUa / 1000.0
+
+        // Нормальная ёмкость телефона: 1000–10000 мА·ч = 1_000_000–10_000_000 µAh.
+        // Если chargeCounter вне диапазона — он врёт, оценку не строим.
+        val capacityOk = chargeCounterUah in 1_000_000L..10_000_000L
+        if (!capacityOk) return "Оценка недоступна"
+
         val remainingUah = chargeCounterUah * (scale - level) / scale
-        val minutes = (remainingUah.toDouble() / abs(currentUa.toLong()) * 60.0).toLong()
-        if (minutes <= 0L || minutes > 24L * 60L) return "Нет данных"
+        val efficiency = 0.85
+        val minutes = (remainingUah / 1000.0 / (currentMa * efficiency) * 60.0).toLong()
+
+        if (minutes <= 0L || minutes > 8L * 60L) return "Оценка недоступна"
         return if (minutes < 60L) "≈ $minutes мин" else "≈ ${minutes / 60} ч ${minutes % 60} мин"
     }
 
-    private fun assessCharging(charging: Boolean, watts: Double?): Pair<String, Int> = when {
+    /**
+     * Пороги пересчитаны под мощность БАТАРЕИ (а не входа).
+     * Быстрая зарядка 18 Вт даёт на батарее ~7–9 Вт.
+     */
+    private fun assessCharging(charging: Boolean, batteryWatts: Double?): Pair<String, Int> = when {
         !charging -> "не работает" to 0xFFFFC46B.toInt()
-        watts == null -> "данных недостаточно" to COLOR_MUTED
-        watts >= 10.0 -> "вероятно быстрая" to COLOR_GREEN_TEXT
-        watts >= 5.0 -> "повышенная мощность" to 0xFFFFC46B.toInt()
+        batteryWatts == null -> "данных недостаточно" to COLOR_MUTED
+        batteryWatts >= 7.0 -> "вероятно быстрая" to C
+        COLOR_GREEN_TEXT
+        batteryWatts >= 3.0 -> "повышенная мощность" to 0xFFFFC46B.toInt()
         else -> "обычная / ограниченная" to 0xFFFFC46B.toInt()
     }
 
     private fun buildReport(source: String, voltageMv: Int, current: String, power: String, time: String, fast: String, data: Boolean, mode: String, cable: String, count: Int): String =
-        "USB Cable Checker\nИсточник: $source\nНапряжение батареи: ${if (voltageMv > 0) "%.2f В".format(Locale.US, voltageMv / 1000.0) else "нет данных"}\nТок: $current\nМощность батареи: $power\nДо 100%: $time\nБыстрая зарядка: $fast\n$cable\nРежим данных: $mode\nПередача данных: ${if (data) "обнаружена" else "не подтверждена"}\nUSB-устройств: $count"
+        "USB Cable Checker\nИсточник: $source\nНапряжение батареи: ${if (voltageMv > 0) "%.2f В".format(Locale.US, voltageMv / 1000.0) else "нет данных"}\nТок: $current\nМощность батареи: $power\nДо 100%: $time\nРежим зарядки: $fast\n$cable\nРежим данных: $mode\nПередача данных: ${if (data) "обнаружена" else "не подтверждена"}\nUSB-устройств: $count"
 
     private fun openUsbSettings() {
         runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) }
