@@ -279,11 +279,10 @@ class MainActivity : AppCompatActivity() {
         val charging = battery?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) in listOf(
             BatteryManager.BATTERY_STATUS_CHARGING, BatteryManager.BATTERY_STATUS_FULL
         )
-        // BatteryManager can retain the last current value after unplugging.
-        // Never present it as live charging data unless Android says charging is active.
+        
         val currentMa = if (charging && currentUa != Int.MIN_VALUE && currentUa != 0) abs(currentUa) / 1000 else null
-        // Напряжение батареи (не USB-входа!), поэтому и мощность — "мощность батареи".
         val batteryWatts = if (charging && voltageMv > 0 && currentMa != null) voltageMv / 1000.0 * currentMa / 1000.0 else null
+        
         val source = when {
             !charging && plugged == 0 -> "Не подключено"
             plugged == BatteryManager.BATTERY_PLUGGED_USB -> "USB"
@@ -298,9 +297,11 @@ class MainActivity : AppCompatActivity() {
         val level = battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val scale = battery?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
         val chargeCounterUah = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) bm.getLongProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER) else Long.MIN_VALUE
+        
         val assessment = assessCharging(charging, batteryWatts)
         val measuredPower = batteryWatts?.let { "≈ %.1f Вт".format(Locale.US, it) } ?: "Нет данных"
         val currentDisplay = currentMa?.let { "≈ ${roundToTen(it)} мА" } ?: "Нет данных"
+        
         val sessionMtp = usbConnected && mtp
         val sessionPtp = usbConnected && ptp
         val sessionRndis = usbConnected && rndis
@@ -333,16 +334,18 @@ class MainActivity : AppCompatActivity() {
         batteryIndicator.setTextColor(if (charging) COLOR_GREEN_TEXT else if (level in 1..20) COLOR_WARNING else COLOR_MUTED)
         folderIndicator.text = if (dataConfirmed) "▱  Устройства  доступ есть" else "▱  Устройства  нет доступа"
         folderIndicator.setTextColor(if (dataConfirmed) COLOR_LED_BLUE else COLOR_MUTED)
-        // ИСПРАВЛЕНО: убран статичный префикс, чтобы не было "Быстрая зарядка обычная / ограниченная"
-        fastValue.text = assessment.first.replaceFirstChar { it.uppercase() }
+        
+        fastValue.text = assessment.first
         fastValue.setTextColor(assessment.second)
+        
         sourceValue.text = source
         voltageValue.text = if (voltageMv > 0) "%.2f В".format(Locale.US, voltageMv / 1000.0) else "Нет данных"
         currentValue.text = if (charging) currentDisplay else "Нет зарядки"
         powerValue.text = if (charging) measuredPower else "Нет зарядки"
         batteryLevelValue.text = if (level >= 0) "$level%" else "Нет данных"
-        // ИСПРАВЛЕНО: передаём модуль тока и корректный chargeCounter
+        
         timeValue.text = estimateTimeToFull(charging, level, scale, chargeCounterUah, currentUa)
+        
         dataValue.text = if (dataConfirmed) "✓  Устройство данных найдено" else "—  Передача не подтверждена"
         dataValue.setTextColor(if (dataConfirmed) COLOR_GREEN_TEXT else COLOR_TEXT)
         cableValue.text = "$cableText\nРежим: $dataMode"
@@ -379,15 +382,6 @@ class MainActivity : AppCompatActivity() {
         accessory = false
     }
 
-    /**
-     * Оценка времени до 100% только при валидных данных:
-     * - активная зарядка,
-     * - корректный chargeCounter (1–10 А·ч = 1_000_000–10_000_000 µAh),
-     * - положительный ток,
-     * - учёт КПД (0.85),
-     * - отсечка бредовых значений (> 8 часов считаем недостоверными).
-     * Если данные неполные — честно возвращаем "Оценка недоступна".
-     */
     private fun estimateTimeToFull(
         charging: Boolean,
         level: Int,
@@ -400,31 +394,28 @@ class MainActivity : AppCompatActivity() {
         if (currentUa == Int.MIN_VALUE || currentUa <= 0) return "Нет данных"
 
         val currentMa = currentUa / 1000.0
-
-        // Нормальная ёмкость телефона: 1000–10000 мА·ч = 1_000_000–10_000_000 µAh.
-        // Если chargeCounter вне диапазона — он врёт, оценку не строим.
         val capacityOk = chargeCounterUah in 1_000_000L..10_000_000L
         if (!capacityOk) return "Оценка недоступна"
 
         val remainingUah = chargeCounterUah * (scale - level) / scale
         val efficiency = 0.85
-        val minutes = (remainingUah / 1000.0 / (currentMa * efficiency) * 60.0).toLong()
+        val minutes = (remainingUah.toDouble() / 1000.0 / (currentMa * efficiency) * 60.0).toLong()
 
         if (minutes <= 0L || minutes > 8L * 60L) return "Оценка недоступна"
         return if (minutes < 60L) "≈ $minutes мин" else "≈ ${minutes / 60} ч ${minutes % 60} мин"
     }
 
-    /**
-     * Пороги пересчитаны под мощность БАТАРЕИ (а не входа).
-     * Быстрая зарядка 18 Вт даёт на батарее ~7–9 Вт.
-     */
-    private fun assessCharging(charging: Boolean, batteryWatts: Double?): Pair<String, Int> = when {
-        !charging -> "не работает" to 0xFFFFC46B.toInt()
-        batteryWatts == null -> "данных недостаточно" to COLOR_MUTED
-        batteryWatts >= 7.0 -> "вероятно быстрая" to C
-        COLOR_GREEN_TEXT
-        batteryWatts >= 3.0 -> "повышенная мощность" to 0xFFFFC46B.toInt()
-        else -> "обычная / ограниченная" to 0xFFFFC46B.toInt()
+    private fun assessCharging(charging: Boolean, batteryWatts: Double?): Pair<String, Int> {
+        if (!charging) return Pair("не работает", 0xFFFFC46B.toInt())
+        if (batteryWatts == null) return Pair("данных недостаточно", COLOR_MUTED)
+        
+        if (batteryWatts >= 7.0) {
+            return Pair("вероятно быстрая", COLOR_GREEN_TEXT)
+        } else if (batteryWatts >= 3.0) {
+            return Pair("повышенная мощность", 0xFFFFC46B.toInt())
+        } else {
+            return Pair("обычная / ограниченная", 0xFFFFC46B.toInt())
+        }
     }
 
     private fun buildReport(source: String, voltageMv: Int, current: String, power: String, time: String, fast: String, data: Boolean, mode: String, cable: String, count: Int): String =
@@ -469,8 +460,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openLaptopFiles() {
-        // Android cannot launch Windows/Linux Explorer remotely. This opens the
-        // system document picker; OEM file managers may expose an attached MTP/USB root here.
         val picker = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
